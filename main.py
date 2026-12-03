@@ -1,137 +1,321 @@
+
 import logging
 
-from fastapi import FastAPI, HTTPException, Path, Query, Request, Response
+from fastapi import FastAPI, HTTPException, Path, Request
 from fastapi.responses import JSONResponse
 from mysql.connector import Error as MySQLError
+from pydantic import BaseModel, Field
 
 from database import executar_sql
-from schemas import ProdutoEntrada
 
-app = FastAPI(title="API de produtos — Aula 1")
+
+app = FastAPI(title="API Hotel Pet")
 
 
 @app.exception_handler(MySQLError)
 def erro_de_banco(request: Request, exc: MySQLError):
-    logging.getLogger("uvicorn.error").error("Erro no MySQL: %s", exc)
+    logging.getLogger("uvicorn.error").error("Erro de BD: %s", exc)
     return JSONResponse(
         status_code=500,
-        content={"detail": "Não foi possível acessar o banco de dados."},
+        content={"detail": "Erro em acesso ao BD"},
     )
 
 
-def representar_produto(produto):
+
+
+class Tutor(BaseModel):
+    nome: str = Field(min_length=1, max_length=100)
+    telefone: str = Field(min_length=1, max_length=20)
+
+
+class Pet(BaseModel):
+    nome: str = Field(min_length=1, max_length=100)
+    especie: str = Field(min_length=1, max_length=50)
+    tutorId: int = Field(gt=0)
+
+
+def representar_tutores(tutor):
     return {
-        "id": produto["id"],
-        "nome": produto["nome"],
-        "categoria": produto["categoria"],
-        "preco": format(produto["preco"], ".2f"),
+        "id": tutor["id"],
+        "nome": tutor["nome"],
+        "telefone": tutor["telefone"]
     }
 
 
-@app.get("/produtos")
-def listar_produtos():
-    sql = "SELECT id, nome, categoria, preco FROM produtos ORDER BY id"
-    produtos = executar_sql(sql, escrita=False)
-
+def representar_pets(pet):
     return {
-        "dados": [representar_produto(produto) for produto in produtos],
-        "sintaxesql": {"sql": sql, "parametros": []},
+        "id": pet["id"],
+        "nome": pet["nome"],
+        "especie": pet["especie"],
+        "tutorId": pet["tutorId"]
     }
 
 
-@app.get("/produtos/{produto_id}")
-def consultar_produto(produto_id: int = Path(gt=0)):
-    sql = "SELECT * FROM produtos WHERE id = %s"
-    parametros = (produto_id,)
-    produtos = executar_sql(sql, parametros, escrita=False)
-
-    if not produtos:
-        raise HTTPException(status_code=404, detail="Produto não encontrado.")
+@app.get("/listartutores")
+def listar_tutores():
+    sql = "SELECT * FROM tutores"
+    tutores = executar_sql(sql)
 
     return {
-        "dados": representar_produto(produtos[0]),
-        "sintaxesql": {"sql": sql, "parametros": list(parametros)},
-    }
-
-
-@app.get("/produtos_categoria")
-def listar_produtos_por_categoria(
-    categoria: str | None = Query(default=None, min_length=1, max_length=50),
-):
-    sql = "SELECT * FROM produtos"
-    parametros = ()
-
-    if categoria is not None:
-        sql += " WHERE categoria = %s"
-        parametros = (categoria,)
-
-    produtos = executar_sql(sql, parametros, escrita=False)
-
-    return {
-        "dados": [representar_produto(produto) for produto in produtos],
-        "sintaxesql": {"sql": sql, "parametros": list(parametros)},
-    }
-
-
-@app.post("/produtos", status_code=201)
-def criar_produto(produto: ProdutoEntrada, response: Response):
-    sql = """
-        INSERT INTO produtos (nome, categoria, preco)
-        VALUES (%s, %s, %s)
-    """.strip()
-
-    parametros = (produto.nome, produto.categoria, produto.preco)
-    resultado = executar_sql(sql, parametros, escrita=True)
-    produto_id = resultado["id_gerado"]
-
-    response.headers["Location"] = f"/produtos/{produto_id}"
-
-    return {
-        "dados": {
-            "id": produto_id,
-            "nome": produto.nome,
-            "categoria": produto.categoria,
-            "preco": format(produto.preco, ".2f")
-        },
-        "sintaxesql": {
+        "dados": [representar_tutores(tutor) for tutor in tutores],
+        "instrucaosql": {
             "sql": sql,
-              "parametros": [
-                produto.nome,
-                produto.categoria,
-                format(produto.preco, ".2f") 
-              ]},
+            "parametros": []
+        }
     }
 
-@app.put("/produtos/{produto_id}")
-def atualizar_produto(produto: ProdutoEntrada, produto_id: int = Path(gt=0)):
-  sql_select = "SELECT * FROM produtos WHERE id = %s"
-  parametros_select = (produto_id,)
-  existentes = executar_sql(sql_select, parametros_select, escrita=False)
 
-  if not existentes:
-    raise HTTPException(status_code=404, detail="Produto não encontrado.")
 
-sql_update = """
-    UPDATE produtos
-    SET nome = %s, categoria = %s, preco = %s
-    WHERE id = %s
-""".strip()
-parametros_update = (produto.nome, produto.categoria, produto.preco, produto_id)
-executar_sql(sql_update, parametros_update, escrita=True)
-atualizados = executar_sql(sql_select, parametros_select, escrita=False)
 
-if not atualizados:
-    raise HTTPException(status_code=404, detail="Produto não encontrado após atualização.")
+@app.get("/consultartutor/{id}")
+def consultar_tutor(id: int = Path(gt=0)):
+    sql = "SELECT * FROM tutores WHERE id = %s"
+    parametros = (id,)
+
+    tutores = executar_sql(sql, parametros)
+
+    if not tutores:
+        raise HTTPException(
+            status_code=404,
+            detail="Tutor não encontrado."
+        )
 
     return {
-        "dados": representar_produto(atualizados[0]),
-        "sintaxesql": {
-            "sql": sql_update,
-            "parametros": [
-                produto.nome,
-                produto.categoria,
-                format(produto.preco, ".2f"),
-                produto_id
-            ]
-        },
-    }   
+        "dados": representar_tutores(tutores[0]),
+        "instrucaosql": {
+            "sql": sql,
+            "parametros": list(parametros)
+        }
+    }
+
+
+
+
+@app.post("/criartutor")
+def criar_tutor(tutor: Tutor):
+    sql = """
+        INSERT INTO tutores (nome, telefone)
+        VALUES (%s, %s)
+    """
+    parametros = (tutor.nome, tutor.telefone)
+
+    resultado = executar_sql(sql, parametros)
+
+    sql_consulta = "SELECT * FROM tutores WHERE id = %s"
+    tutor_criado = executar_sql(sql_consulta, (resultado["id"],))
+
+    return {
+        "dados": representar_tutores(tutor_criado[0]),
+        "instrucaosql": {
+            "sql": sql,
+            "parametros": list(parametros)
+        }
+    }
+
+
+
+
+@app.put("/atualizatutor/{id}")
+def atualizar_tutor(tutor: Tutor, id: int = Path(gt=0)):
+    sql_consulta = "SELECT * FROM tutores WHERE id = %s"
+    tutor_existente = executar_sql(sql_consulta, (id,))
+
+    if not tutor_existente:
+        raise HTTPException(
+            status_code=404,
+            detail="Tutor não encontrado."
+        )
+
+    sql = """
+        UPDATE tutores
+        SET nome = %s, telefone = %s
+        WHERE id = %s
+    """
+    parametros = (tutor.nome, tutor.telefone, id)
+
+    executar_sql(sql, parametros)
+
+    tutor_atualizado = executar_sql(sql_consulta, (id,))
+
+    return {
+        "dados": representar_tutores(tutor_atualizado[0]),
+        "instrucaosql": {
+            "sql": sql,
+            "parametros": list(parametros)
+        }
+    }
+
+
+
+
+@app.delete("/excluitutor/{id}")
+def excluir_tutor(id: int = Path(gt=0)):
+    sql_consulta = "SELECT * FROM tutores WHERE id = %s"
+    tutor = executar_sql(sql_consulta, (id,))
+
+    if not tutor:
+        raise HTTPException(
+            status_code=404,
+            detail="Tutor não encontrado."
+        )
+
+    sql_pets = "SELECT * FROM pets WHERE tutorId = %s"
+    pets = executar_sql(sql_pets, (id,))
+
+    if pets:
+        raise HTTPException(
+            status_code=409,
+            detail="Não é possível excluir o tutor porque ele possui pets cadastrados."
+        )
+
+    sql = "DELETE FROM tutores WHERE id = %s"
+    parametros = (id,)
+
+    executar_sql(sql, parametros)
+
+    return {
+        "mensagem": "Tutor excluído com sucesso.",
+        "instrucaosql": {
+            "sql": sql,
+            "parametros": list(parametros)
+        }
+    }
+
+
+
+
+@app.get("/listarpets")
+def listar_pets():
+    sql = "SELECT * FROM pets"
+    pets = executar_sql(sql)
+
+    return {
+        "dados": [representar_pets(pet) for pet in pets],
+        "instrucaosql": {
+            "sql": sql,
+            "parametros": []
+        }
+    }
+
+
+
+@app.get("/consultarpet/{id}")
+def consultar_pet(id: int = Path(gt=0)):
+    sql = "SELECT * FROM pets WHERE id = %s"
+    parametros = (id,)
+
+    pets = executar_sql(sql, parametros)
+
+    if not pets:
+        raise HTTPException(
+            status_code=404,
+            detail="Pet não encontrado."
+        )
+
+    return {
+        "dados": representar_pets(pets[0]),
+        "instrucaosql": {
+            "sql": sql,
+            "parametros": list(parametros)
+        }
+    }
+
+
+@app.post("/criarpet")
+def criar_pet(pet: Pet):
+    sql_tutor = "SELECT * FROM tutores WHERE id = %s"
+    tutor = executar_sql(sql_tutor, (pet.tutorId,))
+
+    if not tutor:
+        raise HTTPException(
+            status_code=404,
+            detail="Tutor não encontrado."
+        )
+
+    sql = """
+        INSERT INTO pets (nome, especie, tutorId)
+        VALUES (%s, %s, %s)
+    """
+    parametros = (pet.nome, pet.especie, pet.tutorId)
+
+    resultado = executar_sql(sql, parametros)
+
+    sql_consulta = "SELECT * FROM pets WHERE id = %s"
+    pet_criado = executar_sql(sql_consulta, (resultado["id"],))
+
+    return {
+        "dados": representar_pets(pet_criado[0]),
+        "instrucaosql": {
+            "sql": sql,
+            "parametros": list(parametros)
+        }
+    }
+
+
+
+
+@app.put("/atualizapet/{id}")
+def atualizar_pet(pet: Pet, id: int = Path(gt=0)):
+    sql_consulta = "SELECT * FROM pets WHERE id = %s"
+    pet_existente = executar_sql(sql_consulta, (id,))
+
+    if not pet_existente:
+        raise HTTPException(
+            status_code=404,
+            detail="Pet não encontrado."
+        )
+
+    sql_tutor = "SELECT * FROM tutores WHERE id = %s"
+    tutor = executar_sql(sql_tutor, (pet.tutorId,))
+
+    if not tutor:
+        raise HTTPException(
+            status_code=404,
+            detail="Tutor não encontrado."
+        )
+
+    sql = """
+        UPDATE pets
+        SET nome = %s, especie = %s, tutorId = %s
+        WHERE id = %s
+    """
+    parametros = (pet.nome, pet.especie, pet.tutorId, id)
+
+    executar_sql(sql, parametros)
+
+    pet_atualizado = executar_sql(sql_consulta, (id,))
+
+    return {
+        "dados": representar_pets(pet_atualizado[0]),
+        "instrucaosql": {
+            "sql": sql,
+            "parametros": list(parametros)
+        }
+    }
+
+
+
+
+@app.delete("/excluipet/{id}")
+def excluir_pet(id: int = Path(gt=0)):
+    sql_consulta = "SELECT * FROM pets WHERE id = %s"
+    pet = executar_sql(sql_consulta, (id,))
+
+    if not pet:
+        raise HTTPException(
+            status_code=404,
+            detail="Pet não encontrado."
+        )
+
+    sql = "DELETE FROM pets WHERE id = %s"
+    parametros = (id,)
+
+    executar_sql(sql, parametros)
+
+    return {
+        "mensagem": "Pet excluído com sucesso.",
+        "instrucaosql": {
+            "sql": sql,
+            "parametros": list(parametros)
+        }
+    }
